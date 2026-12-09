@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>[اسم التطبيق]</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#fff;color:#1B2430}
+h1{color:#1D4ED8;margin:0}
+button,input,textarea{font:inherit}
+input,textarea{width:100%;border:1px solid #C9D0D8;border-radius:12px;padding:12px}
+button{min-height:44px;border-radius:10px;border:1.5px solid #1D4ED8;background:#fff;color:#1D4ED8;padding:0 16px;cursor:pointer}
+button.p{background:#1D4ED8;color:#fff}
+#auth{padding:64px 24px;display:flex;flex-direction:column;gap:14px;max-width:420px;margin:auto}
+#app{max-width:420px;margin:auto;padding-bottom:40px}
+header{display:flex;justify-content:space-between;align-items:center;padding:8px 16px}
+#composer{padding:8px 16px;display:flex;flex-direction:column;gap:8px}
+#feed{padding:0 12px;display:flex;flex-direction:column;gap:10px}
+.card{border:1px solid #E3E7EC;border-radius:16px;padding:12px 16px}
+.card p{margin:6px 0}
+.sum{color:#5B6673;font-size:14px;min-height:20px}
+.bar{display:flex;gap:2px}
+.bar button{border:0;font-size:24px;min-width:44px;padding:0}
+.bar button.on{background:#DBE7FD;border-radius:50%}
+.cm{font-size:14px;margin:4px 0}
+.err{color:#B91C1C;font-size:14px}
+</style>
+</head>
+<body>
+
+<div id="auth">
+  <h1>[اسم التطبيق]</h1>
+  <input id="email" type="email" placeholder="البريد الإلكتروني">
+  <input id="pass" type="password" placeholder="كلمة السر (6 حروف على الأقل)">
+  <button class="p" id="login">دخول</button>
+  <button id="signup">إنشاء حساب جديد</button>
+  <div class="err" id="err"></div>
+</div>
+
+<div id="app" hidden>
+  <header><h1>[اسم التطبيق]</h1><button id="logout">خروج</button></header>
+  <div id="composer">
+    <textarea id="text" rows="3" placeholder="شنو كتفكر فيه؟"></textarea>
+    <button class="p" id="post">نشر</button>
+  </div>
+  <div id="feed"></div>
+</div>
+
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,addDoc,query,orderBy,limit,onSnapshot,doc,updateDoc,deleteField,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBcU9_0Qg9wAQNhyA-27EOdn01bak_U05Y",
+  authDomain: "my-social-app-1d219.firebaseapp.com",
+  projectId: "my-social-app-1d219",
+  storageBucket: "my-social-app-1d219.firebasestorage.app",
+  messagingSenderId: "251840834830",
+  appId: "1:251840834830:web:10dcc5cb892a751e6a3b5f"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const $ = id => document.getElementById(id);
+const EMOJI = ["👍","❤️","👏","😂","😮","😢"];
+
+let user = null, docs = [], unsubs = [], stopFeed = null;
+const openIds = new Set();
+
+function el(tag, cls, text){
+  const e = document.createElement(tag);
+  if(cls) e.className = cls;
+  if(text !== undefined) e.textContent = text;
+  return e;
+}
+const nameOf = u => u.displayName || u.email.split("@")[0];
+
+// ---------- تسجيل الدخول ----------
+const show = (fn) => async () => {
+  $("err").textContent = "";
+  try { await fn($("email").value.trim(), $("pass").value); }
+  catch(e){ $("err").textContent = e.message; }
+};
+$("login").onclick = show((e,p) => signInWithEmailAndPassword(auth,e,p));
+$("signup").onclick = show((e,p) => createUserWithEmailAndPassword(auth,e,p));
+$("logout").onclick = () => signOut(auth);
+
+onAuthStateChanged(auth, u => {
+  user = u;
+  $("auth").hidden = !!u;
+  $("app").hidden = !u;
+  if(stopFeed){ stopFeed(); stopFeed = null; }
+  if(u){
+    const q = query(collection(db,"posts"), orderBy("createdAt","desc"), limit(30));
+    stopFeed = onSnapshot(q, snap => {
+      docs = snap.docs.map(d => [d.id, d.data()]);
+      render();
+    });
+  }
+});
+
+// ---------- نشر منشور ----------
+$("post").onclick = async () => {
+  const text = $("text").value.trim();
+  if(!text) return;
+  await addDoc(collection(db,"posts"), {
+    uid: user.uid, name: nameOf(user), text,
+    createdAt: serverTimestamp(), reactions: {}
+  });
+  $("text").value = "";
+};
+
+// ---------- عرض المنشورات ----------
+function render(){
+  unsubs.forEach(f => f()); unsubs = [];
+  const feed = $("feed");
+  feed.replaceChildren(...docs.map(([id,p]) => card(id,p)));
+}
+
+function card(id, p){
+  const c = el("div","card");
+  c.append(el("b",null,p.name || "؟"), el("p",null,p.text));
+
+  const reactions = p.reactions || {};
+  const mine = reactions[user.uid];
+  const counts = {};
+  Object.values(reactions).forEach(e => counts[e] = (counts[e]||0) + 1);
+  c.append(el("div","sum", Object.entries(counts).map(([e,n]) => e+" "+n).join("   ")));
+
+  const bar = el("div","bar");
+  EMOJI.forEach(e => {
+    const b = el("button", mine === e ? "on" : "", e);
+    b.setAttribute("aria-label", e);
+    b.onclick = () => updateDoc(doc(db,"posts",id),
+      {["reactions."+user.uid]: mine === e ? deleteField() : e});
+    bar.append(b);
+  });
+  c.append(bar);
+
+  const cb = el("button",null,"تعليقات");
+  cb.onclick = () => { openIds.has(id) ? openIds.delete(id) : openIds.add(id); render(); };
+  c.append(cb);
+  if(openIds.has(id)) c.append(commentsBox(id));
+  return c;
+}
+
+function commentsBox(id){
+  const box = el("div"), list = el("div");
+  const input = el("input"); input.placeholder = "اكتب تعليق...";
+  const send = el("button","p","إرسال");
+  send.onclick = async () => {
+    const text = input.value.trim();
+    if(!text) return;
+    await addDoc(collection(db,"posts",id,"comments"),
+      {uid:user.uid, name:nameOf(user), text, createdAt:serverTimestamp()});
+    input.value = "";
+  };
+  unsubs.push(onSnapshot(
+    query(collection(db,"posts",id,"comments"), orderBy("createdAt")),
+    s => list.replaceChildren(...s.docs.map(d => el("p","cm", d.data().name+": "+d.data().text)))
+  ));
+  box.append(list, input, send);
+  return box;
+}
+</script>
+</body>
+</html>
