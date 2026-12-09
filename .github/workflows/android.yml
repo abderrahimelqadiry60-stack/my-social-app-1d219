@@ -1,5 +1,5 @@
-    
-name: Build Android APk
+
+name: Build Android APK
 
 on:
   workflow_dispatch:
@@ -17,7 +17,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -25,22 +25,43 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
       - name: Prepare Android project
         run: |
           npm init -y
-          npm install @capacitor/core @capacitor/android
-          npm install --save-dev @capacitor/cli
+          npm install @capacitor/core@^7 @capacitor/android@^7
+          npm install --save-dev @capacitor/cli@^7
           mkdir -p www
           cp index.html www/index.html
           npx cap init "Social Plus" "com.socialplus.app" --web-dir www
           npx cap add android
           npx cap sync android
 
+      - name: Align Kotlin dependencies
+        run: |
+          cat >> android/build.gradle <<'EOF'
+          allprojects {
+              configurations.configureEach {
+                  resolutionStrategy.force(
+                      "org.jetbrains.kotlin:kotlin-stdlib:1.8.22",
+                      "org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22",
+                      "org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22"
+                  )
+              }
+          }
+          EOF
+
       - name: Build APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
